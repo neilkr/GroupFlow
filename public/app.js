@@ -16,7 +16,7 @@ function notify(message) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toast.classList.remove("visible"), 4000);
 }
-async function api(url, method = "GET", data) {
+async function localApi(url, method = "GET", data) {
   const options = { method, headers: {} };
   if (method !== "GET") {
     options.headers["Content-Type"] = "application/json";
@@ -27,6 +27,7 @@ async function api(url, method = "GET", data) {
   if (!response.ok) throw new Error(result.error || "Something went wrong.");
   return result;
 }
+const api = window.groupflowApi || localApi;
 async function refresh(projectId = state.project?.id) {
   const result = await api("/api/projects");
   state.projects = result.projects;
@@ -125,7 +126,7 @@ function showJoinModal() {
   openModal("Join your team.", "Ask a teammate for the project's invite code.", '<label>Invite code<input name="invite" required maxlength="32" minlength="32" placeholder="Paste your invite code" autocomplete="off"></label>', "join-form", "Join project");
 }
 function showTaskModal(task) {
-  const members = state.project.members.map(member => `<option value="${member.id}" ${task?.assignee_id === member.id ? "selected" : ""}>${e(member.name)}</option>`).join("");
+  const members = state.project.members.map(member => `<option value="${e(member.id)}" ${String(task?.assignee_id) === String(member.id) ? "selected" : ""}>${e(member.name)}</option>`).join("");
   if (!task) return openModal("Add a task.", "A clear next step makes all the difference.", `<label>Task name<input name="title" maxlength="160" required placeholder="What needs to be done?"></label><label>Assign to<select name="assignee"><option value="">Unassigned</option>${members}</select></label><label>Due date <span class="optional">OPTIONAL</span><input type="date" name="due"></label>`, "task-form", "Add task");
   return openModal("Update task.", "Keep the plan up to date for your team.", `<input type="hidden" name="taskId" value="${task.id}"><label>Task name<input name="title" maxlength="160" required value="${e(task.title)}"></label><label>Assign to<select name="assignee"><option value="">Unassigned</option>${members}</select></label><label>Due date <span class="optional">OPTIONAL</span><input type="date" name="due" value="${e(task.due)}"></label><label>Status<select name="status"><option value="todo" ${task.status === "todo" ? "selected" : ""}>To do</option><option value="doing" ${task.status === "doing" ? "selected" : ""}>In progress</option><option value="done" ${task.status === "done" ? "selected" : ""}>Done</option></select></label><label>Contribution note <span class="optional">OPTIONAL</span><textarea name="contribution" maxlength="2000" placeholder="Describe what was completed or paste a link to the work.">${e(task.contribution)}</textarea></label><p class="form-hint">Marking a task done records who marked it complete. Anyone on the project can update it.</p>`, "update-form", "Save changes");
 }
@@ -165,7 +166,14 @@ app.addEventListener("submit", async event => {
   submit.disabled = true;
   try {
     if (form.id === "auth-form") {
-      state.user = (await api(`/api/${state.auth}`, "POST", values)).user;
+      const result = await api(`/api/${state.auth}`, "POST", values);
+      if (result.requiresConfirmation) {
+        state.auth = "login";
+        render();
+        notify("Account created. Check your email to confirm it before signing in.");
+        return;
+      }
+      state.user = result.user;
       state.view = "overview"; await refresh(null); render(); return;
     }
     if (form.id === "project-form") {
@@ -175,11 +183,11 @@ app.addEventListener("submit", async event => {
       state.project = (await api("/api/join", "POST", values)).project;
       await refresh(state.project.id); state.view = "project"; notify("You joined the project.");
     } else if (form.id === "task-form") {
-      values.assignee = values.assignee ? Number(values.assignee) : null;
+      values.assignee = values.assignee || null;
       state.project = (await api(`/api/projects/${state.project.id}/tasks`, "POST", values)).project;
       await refresh(state.project.id); notify("Task added.");
     } else if (form.id === "update-form") {
-      values.assignee = values.assignee ? Number(values.assignee) : null;
+      values.assignee = values.assignee || null;
       state.project = (await api(`/api/projects/${state.project.id}/tasks/${values.taskId}`, "PATCH", values)).project;
       await refresh(state.project.id); notify("Task updated.");
     }
